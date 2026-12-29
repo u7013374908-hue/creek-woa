@@ -49,6 +49,13 @@ CreekTouch.sys = 1,,
 [CreekTouch_Device.NT]
 CopyFiles = CreekTouch_Files_Driver
 
+[CreekTouch_Device.NT.HW]
+AddReg = CreekTouch_Device.NT.HW.AddReg
+
+[CreekTouch_Device.NT.HW.AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+
 [CreekTouch_Files_Driver]
 CreekTouch.sys
 

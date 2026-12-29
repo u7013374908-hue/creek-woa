@@ -24,8 +24,6 @@ jobs:
           if ($LASTEXITCODE) { throw "CreekBattery build failed" }
           msbuild drivers\CreekTouch\CreekTouch.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
           if ($LASTEXITCODE) { throw "CreekTouch build failed" }
-          msbuild drivers\CreekTouch\CreekTouch.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
-          if ($LASTEXITCODE) { throw "CreekTouch build failed" }
           msbuild drivers\TopazCpu\TopazCpu.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
           if ($LASTEXITCODE) { throw "TopazCpu build failed" }
           msbuild drivers\TopazDisplay\TopazDisplay.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
@@ -36,14 +34,10 @@ jobs:
           if ($LASTEXITCODE) { throw "TopazModem build failed" }
           msbuild drivers\TopazWifi\TopazWifi.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
           if ($LASTEXITCODE) { throw "TopazWifi build failed" }
-          msbuild drivers\TopazCpu\TopazCpu.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
-          if ($LASTEXITCODE) { throw "TopazCpu build failed" }
           msbuild drivers\TopazRpm\TopazRpm.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
           if ($LASTEXITCODE) { throw "TopazRpm build failed" }
           msbuild drivers\TopazBacklight\TopazBacklight.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
           if ($LASTEXITCODE) { throw "TopazBacklight build failed" }
-          msbuild drivers\TopazGpuW\TopazGpuW.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
-          if ($LASTEXITCODE) { throw "TopazGpu build failed" }
           msbuild drivers\TopazGpuW\TopazGpuW.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
           if ($LASTEXITCODE) { throw "TopazGpuW build failed" }
           msbuild drivers\TopazAudio\TopazAudio.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:ApiValidator_Enable=false /m /v:minimal
@@ -88,13 +82,25 @@ jobs:
           # Windows on the phone boots with its clock at 2022: keep the cert valid from 2015
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=topaz-woa test signing" -CertStoreLocation Cert:\CurrentUser\My -NotBefore (Get-Date "2015-01-01") -NotAfter (Get-Date "2045-01-01")
 
-          foreach ($name in @("CreekOtg", "CreekBattery", "CreekTouch", "CreekTouch", "TopazCpu", "TopazDisplay", "TopazButtons", "TopazModem", "TopazWifi", "TopazCpu", "TopazRpm", "TopazBacklight", "TopazGpuW", "TopazGpuW", "TopazAudio", "TopazSpeaker")) {
+          foreach ($name in @("CreekOtg", "CreekBattery", "CreekTouch", "TopazCpu", "TopazDisplay", "TopazButtons", "TopazModem", "TopazWifi", "TopazRpm", "TopazBacklight", "TopazGpuW", "TopazAudio", "TopazSpeaker")) {
             $out = "out\$name"
             New-Item -ItemType Directory -Force $out | Out-Null
             Copy-Item "drivers\$name\ARM64\Release\$name.sys" $out
             Copy-Item "drivers\$name\$name.inf" $out
 
-            & "$bin\x64\stampinf.exe" -f "$out\$name.inf" -d "*" -a "arm64" -v "0.1.${{ github.run_number }}.0" -k $(if ($name -eq "TopazSpeaker") { "1.31" } else { "1.15" })
+            $stampinf = "$bin\x64\stampinf.exe"
+            $version = switch ($name) {
+              "CreekTouch"   { "1.33" }
+              "TopazWifi"    { "1.33" }
+              "TopazSpeaker" { "1.31" }
+              default        { "1.15" }
+            }
+
+            if ($name -in @("TopazDisplay", "TopazGpuW")) {
+              & $stampinf -f "$out\$name.inf" -d "*" -a "arm64" -v "0.1.${{ github.run_number }}.0"
+            } else {
+              & $stampinf -f "$out\$name.inf" -d "*" -a "arm64" -v "0.1.${{ github.run_number }}.0" -k $version
+            }
             if ($LASTEXITCODE) { throw "stampinf $name failed" }
             & $inf2cat.FullName /driver:"$((Resolve-Path $out).Path)" /os:10_NI_ARM64 /uselocaltime
             if ($LASTEXITCODE) { throw "inf2cat $name failed" }
@@ -103,9 +109,17 @@ jobs:
             & "$bin\x64\signtool.exe" sign /fd sha256 /sha1 $cert.Thumbprint /s My "$out\$name.sys" "$out\$name.cat"
             if ($LASTEXITCODE) { throw "signtool $name failed" }
 
-            if ($devcon) { Copy-Item $devcon.FullName $out } else { Write-Warning "devcon arm64 not found" }
+            if ($devcon) { Copy-Item $devcon.FullName $out } elseif ($name -eq "CreekTouch") { throw "devcon arm64 not found (required by CreekTouch)" } else { Write-Warning "devcon arm64 not found" }
             Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
           }
+
+      - name: Verify CreekTouch package
+        shell: pwsh
+        run: |
+          $d = "out\CreekTouch"
+          $missing = @("CreekTouch.sys","CreekTouch.inf","CreekTouch.cat","topaz-woa-test.cer","devcon.exe") | Where-Object { -not (Test-Path "$d\$_") }
+          if ($missing) { throw "CreekTouch package incomplete, missing: $($missing -join ', ')" }
+          Get-ChildItem $d | Select-Object Name, Length | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v4
         with:
@@ -116,6 +130,7 @@ jobs:
         with:
           name: CreekTouch-arm64
           path: out/CreekTouch
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
